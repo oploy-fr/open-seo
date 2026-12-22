@@ -180,12 +180,14 @@ describe("ShoppingService", () => {
         tasks: [expect.objectContaining({ googleGid: "g-500" })],
       }),
     );
-    // Sellers count whatever their own titles say.
+    // Sellers count whatever their own titles say, unless they state
+    // another size.
     mocks.sellersResult.mockResolvedValue({
       status: "completed",
       offers: [
         offer(1, "Foundation A", "Récif at Home", 19),
         offer(2, "RS Foundation-A Calcium", "Masterfisch", 21),
+        offer(4, "Red Sea Foundation A 1 L", "Aquaplante", 35),
         offer(3, "Red Sea Foundation A 500ml", "Créati'Récif", 22),
       ],
     });

@@ -16,6 +16,7 @@ import {
   SHOPPING_TASK_COST_USD,
   ShoppingOfferMatch,
   shoppingPriceStats,
+  sizeConflicts,
   ShoppingStatus,
   type ShoppingPosition,
   type ShoppingScheduleInterval,
@@ -130,7 +131,8 @@ async function startCheck(
 
 /**
  * The offers a lookup's comparison uses. A lookup that picked a Google
- * product compares that product's sellers. An older one only matched
+ * product compares that product's sellers, except those that state another
+ * size. An older one only matched
  * search titles: its offers are matched again with the current rules, so
  * better rules apply without buying the searches again.
  */
@@ -139,7 +141,12 @@ function comparableOffers<T extends { title: string; source: string }>(
   lookup: { stage: string | null },
   offers: T[],
 ) {
-  if (lookup.stage) return offers.filter((offer) => offer.source === "sellers");
+  if (lookup.stage)
+    return offers.filter(
+      (offer) =>
+        offer.source === "sellers" &&
+        !sizeConflicts(product.title, offer.title),
+    );
   return offers.map((offer) => {
     const { match, score } = matchShoppingOffer(product, offer.title);
     return { ...offer, match, matchScore: score };

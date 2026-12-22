@@ -9,6 +9,7 @@ import type { BillingCustomerContext } from "@/server/billing/subscription";
 import {
   isSameSeller,
   isShoppingCheckActive,
+  titleHasBrand,
   matchShoppingOffer,
   SHOPPING_DEPTH,
   ShoppingOfferMatch,
@@ -48,9 +49,7 @@ export function shoppingQuery(product: ShoppingProductRow) {
   if (product.searchQuery?.trim()) return product.searchQuery.trim();
   const title = product.title.trim();
   const brand = product.brand?.trim();
-  return brand && !title.toLowerCase().includes(brand.toLowerCase())
-    ? `${brand} ${title}`
-    : title;
+  return brand && !titleHasBrand(title, brand) ? `${brand} ${title}` : title;
 }
 
 /**

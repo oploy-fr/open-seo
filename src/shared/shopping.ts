@@ -231,6 +231,29 @@ function titleTokens(normalized: string, brand: string | null) {
   return { required, words, all: new Set([...required, ...words]) };
 }
 
+/** Whether a title names the brand, whatever its accents and hyphens. */
+export function titleHasBrand(title: string, brand: string) {
+  const name = normalizeText(brand);
+  return !!name && ` ${normalizeText(title)} `.includes(` ${name} `);
+}
+
+/**
+ * Whether an offer states another size than ours in the same unit (a
+ * 500 ml bottle for our 2 L). Sellers of one Google product sometimes list
+ * its other sizes.
+ */
+export function sizeConflicts(ourTitle: string, offerTitle: string) {
+  const ours = extractQuantities(normalizeText(ourTitle));
+  const theirs = extractQuantities(normalizeText(offerTitle));
+  return [...ours].some(
+    (quantity) =>
+      !theirs.has(quantity) &&
+      [...theirs].some((value) =>
+        value.startsWith(`${quantity.split(":")[0]}:`),
+      ),
+  );
+}
+
 export function matchShoppingOffer(
   product: { title: string; brand: string | null },
   offerTitle: string,
