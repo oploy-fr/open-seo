@@ -270,7 +270,7 @@ async function collectLookup(
 }
 
 /**
- * Picks the Google product of each searched lookup and posts its sellers
+ * Picks the Google products of each searched lookup and posts a sellers
  * task. Lookups whose search found no product that is ours complete with no
  * market price.
  */
@@ -314,21 +314,34 @@ async function chooseAndPostSellers(
     customer,
   );
   const now = new Date().toISOString();
+  // The search offers of the picked Google products are the market, with
+  // the sellers of the one most shops list under.
+  await Promise.all(
+    mine.map((lookup) =>
+      repo.markPickedOffers(
+        lookup.id,
+        (chosen.get(lookup.id) ?? []).flatMap((pick) => pick.offerIds),
+      ),
+    ),
+  );
   const picked = mine.flatMap((lookup) => {
-    const choice = chosen.get(lookup.id);
-    return choice ? [{ lookup, choice }] : [];
+    const picks = chosen.get(lookup.id) ?? [];
+    if (!picks.length) return [];
+    const choice = picks.reduce((best, pick) =>
+      pick.offerIds.length > best.offerIds.length ? pick : best,
+    );
+    return [{ lookup, choice }];
   });
+  const done = {
+    stage: "done" as const,
+    status: ShoppingStatus.Completed,
+    error: null,
+    completedAt: now,
+  };
   await Promise.all(
     mine
-      .filter((lookup) => !chosen.get(lookup.id))
-      .map((lookup) =>
-        repo.updateLookup(lookup.id, {
-          stage: "done",
-          status: ShoppingStatus.Completed,
-          error: null,
-          completedAt: now,
-        }),
-      ),
+      .filter((lookup) => !chosen.get(lookup.id)?.length)
+      .map((lookup) => repo.updateLookup(lookup.id, done)),
   );
   const client = createDataforseoClient(customer);
   for (let offset = 0; offset < picked.length; offset += MAX_TASKS_PER_POST) {
@@ -355,16 +368,13 @@ async function chooseAndPostSellers(
     await Promise.all(
       group.map(({ lookup, choice }) => {
         const sellersTaskId = taskIds.get(lookup.id);
-        return sellersTaskId
-          ? repo.updateLookup(lookup.id, {
-              sellersTaskId,
-              googleProductTitle: choice.title,
-            })
-          : repo.updateLookup(lookup.id, {
-              status: ShoppingStatus.Failed,
-              error: POST_FAILED,
-              completedAt: new Date().toISOString(),
-            });
+        // Without its sellers, the picked search offers still compare.
+        return repo.updateLookup(
+          lookup.id,
+          sellersTaskId
+            ? { sellersTaskId, googleProductTitle: choice.title }
+            : { ...done, googleProductTitle: choice.title },
+        );
       }),
     );
   }

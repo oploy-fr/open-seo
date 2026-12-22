@@ -21,10 +21,12 @@ product prices with the offers Google Shopping lists for the same products.
   standard queue, about $0.001 each), collected by the five-minute cron.
 - Product matching: the search results are grouped into Google products,
   the title rules drop the ones that are another size, model or variant, and
-  a model (OpenRouter, when configured) picks the one that is our product
-  (`shoppingProductChoice.ts`). The cron then reads that product's sellers
-  (`merchant/google/sellers`, about $0.001 per product), and those sellers
-  are the market price, whatever their own titles say. Checks run before
+  a model (OpenRouter, when configured) picks every one that is our product
+  (`shoppingProductChoice.ts`; niche products often have one per shop). The
+  cron then reads the sellers of the one most shops list under
+  (`merchant/google/sellers`, about $0.001 per product). The picked offers
+  and those sellers, one price per shop and none of another size, are the
+  market price, whatever their own titles say. Checks run before
   this keep their title matching.
 - Market median, gap per product, per brand, and the project competitors'
   prices.

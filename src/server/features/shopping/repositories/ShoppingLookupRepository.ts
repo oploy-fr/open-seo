@@ -7,7 +7,7 @@ import {
   shoppingOffers,
   shoppingProducts,
 } from "@/db/schema";
-import { ShoppingStatus } from "@/shared/shopping";
+import { ShoppingOfferMatch, ShoppingStatus } from "@/shared/shopping";
 import { chunks, IDS_PER_STATEMENT } from "./chunks";
 
 type OfferInsert = typeof shoppingOffers.$inferInsert;
@@ -127,6 +127,26 @@ async function claimForSellers(ids: string[]) {
   return claimed;
 }
 
+/** Marks the search offers of the picked Google products as ours. */
+async function markPickedOffers(lookupId: string, offerIds: string[]) {
+  const searchOffers = and(
+    eq(shoppingOffers.lookupId, lookupId),
+    eq(shoppingOffers.source, "search"),
+  );
+  await runBatch((tx) => [
+    tx
+      .update(shoppingOffers)
+      .set({ match: ShoppingOfferMatch.Other })
+      .where(searchOffers),
+    ...chunks(offerIds, IDS_PER_STATEMENT).map((ids) =>
+      tx
+        .update(shoppingOffers)
+        .set({ match: ShoppingOfferMatch.Match })
+        .where(and(searchOffers, inArray(shoppingOffers.id, ids))),
+    ),
+  ]);
+}
+
 async function getOffers(lookupIds: string[]) {
   const rows: (typeof shoppingOffers.$inferSelect)[] = [];
   for (const group of chunks(lookupIds, DB_BATCH_SIZE)) {
@@ -149,5 +169,6 @@ export const ShoppingLookupRepository = {
   failLookups,
   saveOffers,
   claimForSellers,
+  markPickedOffers,
   getOffers,
 };

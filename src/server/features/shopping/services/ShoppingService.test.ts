@@ -168,6 +168,8 @@ describe("ShoppingService", () => {
         offer(1, "Red Sea Foundation A 1L", "Masterfisch", 35, "g-1l"),
         offer(2, "Red Sea Foundation A 500 ml", "Récif at Home", 19, "g-500"),
         offer(3, "Red Sea Foundation A 500ml", "Créati'Récif", 22, "g-500"),
+        // Another shop's own Google product of the same item.
+        offer(4, "Red Sea Foundation A 500ml", "Récif Alpes", 23, "g-alpes"),
       ],
     });
     // Reading the page collects the search; only the cron picks the product.
@@ -199,16 +201,17 @@ describe("ShoppingService", () => {
       id: check.id,
       status: ShoppingStatus.Completed,
     });
-    // Our own listing and the 1 L product stay out of the market price.
+    // Our own listing and the 1 L product stay out of the market price;
+    // Récif at Home counts once.
     expect(overview.rows[0]).toMatchObject({
       googleProductTitle: "Red Sea Foundation A 500 ml",
       confidence: "match",
-      market: { offers: 2, median: 20, gapPct: 10, position: "pricier" },
+      market: { offers: 3, median: 21 },
       ourListingPrice: 22,
       competitors: [{ domain: "recifathome.com", price: 19 }],
     });
     expect(overview.brands).toEqual([
-      expect.objectContaining({ key: "Red Sea", compared: 1, pricier: 1 }),
+      expect.objectContaining({ key: "Red Sea", compared: 1, aligned: 1 }),
     ]);
   });
 
