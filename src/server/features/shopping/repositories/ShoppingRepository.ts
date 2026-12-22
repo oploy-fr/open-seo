@@ -16,26 +16,20 @@ import {
   shoppingCategories,
   shoppingChecks,
   shoppingLookups,
-  shoppingOffers,
   shoppingProducts,
   shoppingSettings,
 } from "@/db/schema";
 import { ShoppingStatus } from "@/shared/shopping";
+import { chunks } from "./chunks";
+import { ShoppingLookupRepository } from "./ShoppingLookupRepository";
 
 export type ShoppingProductRow = typeof shoppingProducts.$inferSelect;
 export type ShoppingCategoryRow = typeof shoppingCategories.$inferSelect;
 export type ShoppingCheckRow = typeof shoppingChecks.$inferSelect;
 type ProductInsert = typeof shoppingProducts.$inferInsert;
-type OfferInsert = typeof shoppingOffers.$inferInsert;
 type CategoryInsert = typeof shoppingCategories.$inferInsert;
 
 const ACTIVE = [ShoppingStatus.Queued, ShoppingStatus.Running];
-
-function chunks<T>(rows: T[], size = 6) {
-  const out: T[][] = [];
-  for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
-  return out;
-}
 
 async function listProducts(projectId: string) {
   return db
@@ -288,8 +282,9 @@ async function getActiveCheck(projectId: string) {
 
 async function listActiveChecks() {
   return db
-    .select({ check: shoppingChecks })
+    .select({ check: shoppingChecks, project: projects })
     .from(shoppingChecks)
+    .innerJoin(projects, eq(projects.id, shoppingChecks.projectId))
     .where(inArray(shoppingChecks.status, ACTIVE))
     .orderBy(asc(shoppingChecks.createdAt));
 }
@@ -310,95 +305,8 @@ async function updateCheck(
     );
 }
 
-async function getLookups(checkId: string) {
-  return db
-    .select()
-    .from(shoppingLookups)
-    .where(eq(shoppingLookups.checkId, checkId));
-}
-
-async function getLookupInProject(projectId: string, lookupId: string) {
-  return (
-    (
-      await db
-        .select({ id: shoppingLookups.id, product: shoppingProducts })
-        .from(shoppingLookups)
-        .innerJoin(
-          shoppingChecks,
-          eq(shoppingChecks.id, shoppingLookups.checkId),
-        )
-        .innerJoin(
-          shoppingProducts,
-          eq(shoppingProducts.id, shoppingLookups.productId),
-        )
-        .where(
-          and(
-            eq(shoppingChecks.projectId, projectId),
-            eq(shoppingLookups.id, lookupId),
-          ),
-        )
-        .limit(1)
-    )[0] ?? null
-  );
-}
-
-async function updateLookup(
-  lookupId: string,
-  values: Partial<typeof shoppingLookups.$inferInsert>,
-) {
-  await db
-    .update(shoppingLookups)
-    .set(values)
-    .where(eq(shoppingLookups.id, lookupId));
-}
-
-async function failLookups(checkId: string, ids: string[], error: string) {
-  const now = new Date().toISOString();
-  for (const group of chunks(ids, DB_BATCH_SIZE)) {
-    await db
-      .update(shoppingLookups)
-      .set({ status: ShoppingStatus.Failed, error, completedAt: now })
-      .where(
-        and(
-          eq(shoppingLookups.checkId, checkId),
-          inArray(shoppingLookups.id, group),
-        ),
-      );
-  }
-}
-
-/** Saves one search's offers and completes its lookup in one batch. */
-async function completeLookup(lookupId: string, offers: OfferInsert[]) {
-  const groups = chunks(offers);
-  await runBatch((tx) => [
-    tx.delete(shoppingOffers).where(eq(shoppingOffers.lookupId, lookupId)),
-    ...groups.map((group) => tx.insert(shoppingOffers).values(group)),
-    tx
-      .update(shoppingLookups)
-      .set({
-        status: ShoppingStatus.Completed,
-        error: null,
-        completedAt: new Date().toISOString(),
-      })
-      .where(eq(shoppingLookups.id, lookupId)),
-  ]);
-}
-
-async function getOffers(lookupIds: string[]) {
-  const rows: (typeof shoppingOffers.$inferSelect)[] = [];
-  for (const group of chunks(lookupIds, DB_BATCH_SIZE)) {
-    rows.push(
-      ...(await db
-        .select()
-        .from(shoppingOffers)
-        .where(inArray(shoppingOffers.lookupId, group))
-        .orderBy(asc(shoppingOffers.lookupId), asc(shoppingOffers.rank))),
-    );
-  }
-  return rows;
-}
-
 export const ShoppingRepository = {
+  ...ShoppingLookupRepository,
   listProducts,
   listAllProducts,
   saveProducts,
@@ -418,10 +326,4 @@ export const ShoppingRepository = {
   getActiveCheck,
   listActiveChecks,
   updateCheck,
-  getLookups,
-  getLookupInProject,
-  updateLookup,
-  failLookups,
-  completeLookup,
-  getOffers,
 };

@@ -1,13 +1,17 @@
+import { groupByProp } from "remeda";
 import {
   createDataforseoClient,
   fetchShoppingProductTaskResult,
+  fetchShoppingSellersTaskResult,
   MAX_TASKS_PER_POST,
 } from "@/server/lib/dataforseo";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import {
+  isSameSeller,
   isShoppingCheckActive,
   matchShoppingOffer,
   SHOPPING_DEPTH,
+  ShoppingOfferMatch,
   ShoppingStatus,
 } from "@/shared/shopping";
 import {
@@ -15,6 +19,10 @@ import {
   type ShoppingCheckRow,
   type ShoppingProductRow,
 } from "../repositories/ShoppingRepository";
+import {
+  chooseGoogleProducts,
+  googleProductCandidates,
+} from "./shoppingProductChoice";
 
 const POST_FAILED = "Google Shopping did not accept this search.";
 const SEARCH_FAILED = "Google Shopping could not complete this search.";
@@ -27,6 +35,13 @@ const UNPOSTED_TIMEOUT_MS = 15 * 60_000;
 // Collections per check per tick, six at a time like the other Worker calls.
 const COLLECT_PER_TICK = 120;
 const COLLECT_CONCURRENCY = 6;
+// Google products picked per check per tick; the model sees 20 per call.
+const CHOOSE_PER_TICK = 200;
+// Sellers read per Google product. Ten is one billed unit.
+const SELLERS_DEPTH = 10;
+// Seller offers rank after the search results of the same lookup.
+const SELLER_RANK_OFFSET = 1000;
+const SELLERS_FAILED = "Google Shopping could not list this product's sellers.";
 
 /** The Google Shopping search for one product. */
 export function shoppingQuery(product: ShoppingProductRow) {
@@ -92,53 +107,61 @@ export async function submitShoppingCheck(
   });
 }
 
+/** The project a check belongs to: its market and its own shop. */
+type CheckSite = {
+  domain: string | null;
+  name: string;
+  locationCode: number;
+  languageCode: string;
+};
+
 /**
- * Collects the finished searches of a running check and closes it once none
- * is left. Safe to call repeatedly: collection is free and idempotent.
+ * Moves a running check forward and closes it once no lookup is left. Each
+ * lookup searches Google Shopping, picks the Google product that is our
+ * product, then reads that product's sellers. Collecting is free and
+ * idempotent; picking is passed only by the cron, as it posts the sellers
+ * tasks and calls the model.
  */
-export async function collectShoppingCheck(check: ShoppingCheckRow) {
+export async function collectShoppingCheck(
+  check: ShoppingCheckRow,
+  choose?: { customer: BillingCustomerContext; site: CheckSite },
+) {
   const [lookups, products] = await Promise.all([
     repo.getLookups(check.id),
     repo.listAllProducts(check.projectId),
   ]);
   const byId = new Map(products.map((product) => [product.id, product]));
   const running = lookups.filter(
-    (lookup) => lookup.status === ShoppingStatus.Running && lookup.taskId,
+    (lookup) => lookup.status === ShoppingStatus.Running,
   );
-  const batch = running.slice(0, COLLECT_PER_TICK);
-  for (let offset = 0; offset < batch.length; offset += COLLECT_CONCURRENCY) {
+  const fetchable = running
+    .filter((lookup) =>
+      lookup.stage === "sellers"
+        ? lookup.sellersTaskId
+        : lookup.stage !== "choose" && lookup.taskId,
+    )
+    .slice(0, COLLECT_PER_TICK);
+  for (
+    let offset = 0;
+    offset < fetchable.length;
+    offset += COLLECT_CONCURRENCY
+  ) {
     await Promise.all(
-      batch.slice(offset, offset + COLLECT_CONCURRENCY).map(async (lookup) => {
-        const product = byId.get(lookup.productId);
-        try {
-          const outcome = await fetchShoppingProductTaskResult(lookup.taskId!);
-          if (outcome.status === "pending") return;
-          if (outcome.status === "failed" || !product) {
-            await repo.updateLookup(lookup.id, {
-              status: ShoppingStatus.Failed,
-              error: SEARCH_FAILED,
-              completedAt: new Date().toISOString(),
-            });
-            return;
-          }
-          await repo.completeLookup(
-            lookup.id,
-            outcome.offers.map((offer) => {
-              const { match, score } = matchShoppingOffer(product, offer.title);
-              return {
-                id: `${lookup.id}:${offer.rank}`,
-                lookupId: lookup.id,
-                ...offer,
-                match,
-                matchScore: score,
-              };
-            }),
-          );
-        } catch (error) {
-          // A transient task_get failure is retried on the next tick.
-          console.warn(`[shopping] lookup ${lookup.id} not collected:`, error);
-        }
-      }),
+      fetchable
+        .slice(offset, offset + COLLECT_CONCURRENCY)
+        .map((lookup) => collectLookup(lookup, byId.get(lookup.productId))),
+    );
+  }
+  if (choose) {
+    const toChoose = (await repo.getLookups(check.id)).filter(
+      (lookup) =>
+        lookup.status === ShoppingStatus.Running && lookup.stage === "choose",
+    );
+    await chooseAndPostSellers(
+      check,
+      toChoose.slice(0, CHOOSE_PER_TICK),
+      byId,
+      choose,
     );
   }
 
@@ -182,4 +205,168 @@ async function finalizeShoppingCheck(check: ShoppingCheckRow, error?: string) {
     error: error ?? null,
     completedAt: new Date().toISOString(),
   });
+}
+
+type LookupRow = Awaited<ReturnType<typeof repo.getLookups>>[number];
+
+async function collectLookup(
+  lookup: LookupRow,
+  product: ShoppingProductRow | undefined,
+) {
+  const sellers = lookup.stage === "sellers";
+  try {
+    const outcome = sellers
+      ? await fetchShoppingSellersTaskResult(lookup.sellersTaskId!)
+      : await fetchShoppingProductTaskResult(lookup.taskId!);
+    if (outcome.status === "pending") return;
+    if (outcome.status === "failed" || !product) {
+      await repo.updateLookup(lookup.id, {
+        status: ShoppingStatus.Failed,
+        error: sellers ? SELLERS_FAILED : SEARCH_FAILED,
+        completedAt: new Date().toISOString(),
+      });
+      return;
+    }
+    if (sellers) {
+      // Every seller of the Google product sells our product.
+      await repo.saveOffers(
+        lookup.id,
+        "sellers",
+        outcome.offers.map((offer) => ({
+          id: `${lookup.id}:${SELLER_RANK_OFFSET + offer.rank}`,
+          lookupId: lookup.id,
+          ...offer,
+          rank: SELLER_RANK_OFFSET + offer.rank,
+          match: ShoppingOfferMatch.Match,
+          matchScore: 1,
+        })),
+        {
+          stage: "done",
+          status: ShoppingStatus.Completed,
+          error: null,
+          completedAt: new Date().toISOString(),
+        },
+      );
+      return;
+    }
+    await repo.saveOffers(
+      lookup.id,
+      "search",
+      outcome.offers.map((offer) => {
+        const { match, score } = matchShoppingOffer(product, offer.title);
+        return {
+          id: `${lookup.id}:${offer.rank}`,
+          lookupId: lookup.id,
+          ...offer,
+          match,
+          matchScore: score,
+        };
+      }),
+      { stage: "choose" },
+    );
+  } catch (error) {
+    // A transient task_get failure is retried on the next tick.
+    console.warn(`[shopping] lookup ${lookup.id} not collected:`, error);
+  }
+}
+
+/**
+ * Picks the Google product of each searched lookup and posts its sellers
+ * task. Lookups whose search found no product that is ours complete with no
+ * market price.
+ */
+async function chooseAndPostSellers(
+  check: ShoppingCheckRow,
+  lookups: LookupRow[],
+  products: Map<string, ShoppingProductRow>,
+  { customer, site }: { customer: BillingCustomerContext; site: CheckSite },
+) {
+  const claimed = new Set(
+    await repo.claimForSellers(lookups.map((lookup) => lookup.id)),
+  );
+  const mine = lookups.filter((lookup) => claimed.has(lookup.id));
+  if (!mine.length) return;
+  const offers = groupByProp(
+    (await repo.getOffers(mine.map((lookup) => lookup.id))).filter(
+      (offer) => offer.source === "search",
+    ),
+    "lookupId",
+  );
+  const own = site.domain ? { domain: site.domain, name: site.name } : null;
+  const isOwn = (offer: { seller: string | null; domain: string | null }) =>
+    own ? isSameSeller(offer, own) : false;
+  const chosen = await chooseGoogleProducts(
+    mine.flatMap((lookup) => {
+      const product = products.get(lookup.productId);
+      if (!product) return [];
+      return [
+        {
+          key: lookup.id,
+          product,
+          ourPrice: lookup.ourPrice,
+          candidates: googleProductCandidates(
+            product,
+            offers[lookup.id] ?? [],
+            isOwn,
+          ),
+        },
+      ];
+    }),
+    customer,
+  );
+  const now = new Date().toISOString();
+  const picked = mine.flatMap((lookup) => {
+    const choice = chosen.get(lookup.id);
+    return choice ? [{ lookup, choice }] : [];
+  });
+  await Promise.all(
+    mine
+      .filter((lookup) => !chosen.get(lookup.id))
+      .map((lookup) =>
+        repo.updateLookup(lookup.id, {
+          stage: "done",
+          status: ShoppingStatus.Completed,
+          error: null,
+          completedAt: now,
+        }),
+      ),
+  );
+  const client = createDataforseoClient(customer);
+  for (let offset = 0; offset < picked.length; offset += MAX_TASKS_PER_POST) {
+    const group = picked.slice(offset, offset + MAX_TASKS_PER_POST);
+    let taskIds = new Map<string, string>();
+    try {
+      taskIds = await client.merchant.shoppingSellersTaskPost({
+        tasks: group.map(({ lookup, choice }) => ({
+          tag: lookup.id,
+          googleProductId: choice.googleProductId,
+          googleDataDocid: choice.googleDataDocid,
+          googleGid: choice.googleGid,
+        })),
+        locationCode: site.locationCode,
+        languageCode: site.languageCode,
+        depth: SELLERS_DEPTH,
+      });
+    } catch (error) {
+      console.error(
+        `[shopping] sellers task_post for check ${check.id} failed:`,
+        error,
+      );
+    }
+    await Promise.all(
+      group.map(({ lookup, choice }) => {
+        const sellersTaskId = taskIds.get(lookup.id);
+        return sellersTaskId
+          ? repo.updateLookup(lookup.id, {
+              sellersTaskId,
+              googleProductTitle: choice.title,
+            })
+          : repo.updateLookup(lookup.id, {
+              status: ShoppingStatus.Failed,
+              error: POST_FAILED,
+              completedAt: new Date().toISOString(),
+            });
+      }),
+    );
+  }
 }
