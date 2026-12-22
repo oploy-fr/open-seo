@@ -8,7 +8,7 @@ import {
   shoppingProducts,
 } from "@/db/schema";
 import { ShoppingStatus } from "@/shared/shopping";
-import { chunks } from "./chunks";
+import { chunks, IDS_PER_STATEMENT } from "./chunks";
 
 type OfferInsert = typeof shoppingOffers.$inferInsert;
 type OfferSource = NonNullable<OfferInsert["source"]>;
@@ -61,7 +61,7 @@ async function updateLookup(
 
 async function failLookups(checkId: string, ids: string[], error: string) {
   const now = new Date().toISOString();
-  for (const group of chunks(ids, DB_BATCH_SIZE)) {
+  for (const group of chunks(ids, IDS_PER_STATEMENT)) {
     await db
       .update(shoppingLookups)
       .set({ status: ShoppingStatus.Failed, error, completedAt: now })
@@ -111,7 +111,7 @@ async function saveOffers(
  */
 async function claimForSellers(ids: string[]) {
   const claimed: string[] = [];
-  for (const group of chunks(ids, DB_BATCH_SIZE)) {
+  for (const group of chunks(ids, IDS_PER_STATEMENT)) {
     const rows = await db
       .update(shoppingLookups)
       .set({ stage: "sellers" })
