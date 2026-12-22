@@ -4,6 +4,8 @@ export function GoogleConnectedState({
   property,
   detail,
   email,
+  grant,
+  onRenew,
   onChange,
   onDisconnect,
   disconnecting,
@@ -14,6 +16,9 @@ export function GoogleConnectedState({
   property: string;
   detail?: string | null;
   email?: string | null;
+  /** canRenew is false when the grant belongs to another member. */
+  grant: { expired: boolean; expiresAt: string | null; canRenew: boolean };
+  onRenew: () => void;
   onChange: () => void;
   onDisconnect: () => void;
   disconnecting: boolean;
@@ -37,7 +42,29 @@ export function GoogleConnectedState({
             {email}
           </p>
         ) : null}
+        {grant.expired ? (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            Google access has expired, so reports can't load.{" "}
+            {grant.canRenew
+              ? "Reconnect to renew it. The property stays selected."
+              : `${email ?? "The member who connected it"} needs to reconnect it.`}
+          </p>
+        ) : grant.expiresAt ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Google access expires on {formatExpiry(grant.expiresAt)}.
+          </p>
+        ) : null}
       </div>
+      {grant.canRenew ? (
+        <Button
+          size="sm"
+          variant={grant.expired ? "default" : "outline"}
+          onClick={onRenew}
+          disabled={disabled}
+        >
+          {disabled ? "Opening Google…" : "Reconnect Google"}
+        </Button>
+      ) : null}
       {canManage || canManageAccounts ? (
         <fieldset
           disabled={disconnecting || disabled}
@@ -57,4 +84,11 @@ export function GoogleConnectedState({
       ) : null}
     </div>
   );
+}
+
+function formatExpiry(iso: string) {
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }

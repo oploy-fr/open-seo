@@ -22,6 +22,7 @@ import {
   type GoogleProvider,
 } from "@/client/features/integrations/googleProviders";
 import { useGooglePickerResume } from "@/client/features/integrations/useGooglePickerResume";
+import { startGoogleLink } from "@/client/features/integrations/startGoogleLink";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
 
 /**
@@ -142,6 +143,10 @@ export function GoogleConnectionCard({
     </Button>
   ) : null;
   const handleConnect = () => void linkAccount(window.location.href);
+  // Consenting again with the same Google account updates the stored grant in
+  // place, so the project keeps its property and the picker stays closed.
+  const handleRenew = () =>
+    void startGoogleLink(provider, window.location.href);
   const startPicking = () => {
     setPropertyMutation.reset();
     disconnectMutation.reset();
@@ -157,6 +162,7 @@ export function GoogleConnectionCard({
         connectionQuery.isPending || connectionUnavailable ? undefined : (
           <ConnectionStatusPill
             connected={connected && !needsGoogleOAuthSetup}
+            expired={grantState(connection).expired}
             setupRequired={needsGoogleOAuthSetup}
           />
         )
@@ -193,6 +199,8 @@ export function GoogleConnectionCard({
           detail={connection?.propertyDetail}
           canManageAccounts={hasGrant}
           email={connection?.connectedByEmail}
+          grant={grantState(connection)}
+          onRenew={handleRenew}
           onChange={startPicking}
           onDisconnect={() => {
             setPropertyMutation.reset();
@@ -259,13 +267,31 @@ export function GoogleConnectionCard({
   );
 }
 
+function grantState(connection: GoogleConnection | undefined) {
+  return {
+    expired: connection?.grantExpired === true,
+    expiresAt: connection?.grantExpiresAt ?? null,
+    canRenew: connection?.connectedByCurrentUser === true,
+  };
+}
+
 function ConnectionStatusPill({
   connected,
+  expired,
   setupRequired,
 }: {
   connected: boolean;
+  expired: boolean;
   setupRequired: boolean;
 }) {
+  if (expired) {
+    return (
+      <Badge variant="warning">
+        <span className="size-1.5 rounded-full bg-current" />
+        Expired
+      </Badge>
+    );
+  }
   return (
     <Badge
       variant={connected ? "success" : setupRequired ? "warning" : "outline"}

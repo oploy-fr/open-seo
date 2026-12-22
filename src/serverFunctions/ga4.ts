@@ -10,6 +10,7 @@ import { Ga4ReportError } from "@/server/lib/ga4Errors";
 import { hasGoogleOAuthConfig } from "@/server/features/google/oauth-config";
 import { getGoogleAccessMode } from "@/server/features/google/googleAccess";
 import { getGatewayGoogleConnectUrl } from "@/server/features/google/gatewayGoogle";
+import { getGoogleGrantHealth } from "@/server/features/google/googleGrantHealth";
 import {
   createGoogleAuthorizationUrl,
   GA4_INTEGRATION,
@@ -42,6 +43,15 @@ export const getGa4Connection = createServerFn({ method: "POST" })
         Ga4Service.userHasGrant(context.userId),
         hasGoogleOAuthConfig(),
       ]);
+    // Behind the gateway the gateway owns the grant and reports its own state.
+    const grant =
+      connection && (await getGoogleAccessMode()) !== "gateway"
+        ? await getGoogleGrantHealth({
+            userId: connection.connectedByUserId,
+            providerId: GA4_INTEGRATION.providerId,
+            accountId: connection.ga4AccountId ?? undefined,
+          })
+        : null;
     return {
       connected: Boolean(connection),
       canManage: hasOrgPermission(context.role, { integration: ["manage"] }),
@@ -53,6 +63,9 @@ export const getGa4Connection = createServerFn({ method: "POST" })
       propertyCurrencyCode: connection?.propertyCurrencyCode ?? null,
       connectedByEmail: connection?.connectedAccountEmail ?? null,
       connectedAt: connection?.createdAt ?? null,
+      grantExpired: grant?.expired ?? false,
+      grantExpiresAt: grant?.refreshTokenExpiresAt?.toISOString() ?? null,
+      connectedByCurrentUser: connection?.connectedByUserId === context.userId,
     };
   });
 
