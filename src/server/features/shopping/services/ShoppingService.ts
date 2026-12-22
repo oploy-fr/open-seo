@@ -46,8 +46,10 @@ type ProjectLike = {
   languageCode: string;
 };
 
+// One search and one sellers list per product; the model's pick is a small
+// extra billed as it happens.
 function checkCostCredits(products: number) {
-  return creditsForProviderUsd(products * SHOPPING_TASK_COST_USD);
+  return creditsForProviderUsd(products * 2 * SHOPPING_TASK_COST_USD);
 }
 
 async function setSchedule(
@@ -113,6 +115,7 @@ async function startCheck(
       query: shoppingQuery(product),
       ourPrice: product.price,
       taskId: null,
+      stage: "search" as const,
       status: ShoppingStatus.Queued,
       error: null,
       completedAt: null,
@@ -126,13 +129,17 @@ async function startCheck(
 }
 
 /**
- * Matches stored offers again with the current rules, so better matching
- * applies to past checks without buying the searches again.
+ * The offers a lookup's comparison uses. A lookup that picked a Google
+ * product compares that product's sellers. An older one only matched
+ * search titles: its offers are matched again with the current rules, so
+ * better rules apply without buying the searches again.
  */
-function rematchOffers<T extends { title: string }>(
+function comparableOffers<T extends { title: string; source: string }>(
   product: { title: string; brand: string | null },
+  lookup: { stage: string | null },
   offers: T[],
 ) {
+  if (lookup.stage) return offers.filter((offer) => offer.source === "sellers");
   return offers.map((offer) => {
     const { match, score } = matchShoppingOffer(product, offer.title);
     return { ...offer, match, matchScore: score };
@@ -152,6 +159,8 @@ type ShoppingProductComparison = {
   ourPrice: number;
   currency: string;
   status: ShoppingStatus | null;
+  /** The Google product whose sellers were compared. */
+  googleProductTitle: string | null;
   /** Probable when no offer matched exactly and probable ones were used. */
   confidence: "match" | "probable" | null;
   market: ReturnType<typeof shoppingPriceStats>;
@@ -210,7 +219,7 @@ async function buildComparison(
   const rows = products.map((product: ShoppingProductRow) => {
     const lookup = lookupByProduct.get(product.id);
     const productOffers = lookup
-      ? rematchOffers(product, offersByLookup[lookup.id] ?? [])
+      ? comparableOffers(product, lookup, offersByLookup[lookup.id] ?? [])
       : [];
     const isOwn = (offer: (typeof productOffers)[number]) =>
       own ? isSameSeller(offer, own) : false;
@@ -233,6 +242,7 @@ async function buildComparison(
       ourPrice,
       currency: product.currency,
       status: lookup?.status ?? null,
+      googleProductTitle: lookup?.googleProductTitle ?? null,
       confidence: pool.length ? (exact.length ? "match" : "probable") : null,
       market: shoppingPriceStats(
         ourPrice,
@@ -337,7 +347,11 @@ async function getOffers(projectId: string, lookupId: string) {
   const lookup = await repo.getLookupInProject(projectId, lookupId);
   if (!lookup)
     throw new AppError("NOT_FOUND", "These results are no longer available.");
-  return rematchOffers(lookup.product, await repo.getOffers([lookupId]));
+  return comparableOffers(
+    lookup.product,
+    lookup,
+    await repo.getOffers([lookupId]),
+  );
 }
 
 export const ShoppingService = {

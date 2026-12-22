@@ -52,7 +52,10 @@ import {
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
 import { fetchLighthouseResult } from "@/server/lib/dataforseo/lighthouse";
-import { postShoppingProductTasks } from "@/server/lib/dataforseo/merchant";
+import {
+  postShoppingProductTasks,
+  postShoppingSellersTasks,
+} from "@/server/lib/dataforseo/merchant";
 import {
   fetchLlmAggregatedMetrics,
   fetchLlmCrossAggregatedMetrics,
@@ -261,6 +264,12 @@ export function createDataforseoClient(customer: BillingCustomerContext) {
         customer,
         postShoppingProductTasks,
         dataforseoPricing.merchant.shoppingTaskPost,
+        "shopping",
+      ),
+      shoppingSellersTaskPost: meter(
+        customer,
+        postShoppingSellersTasks,
+        dataforseoPricing.merchant.shoppingSellersTaskPost,
         "shopping",
       ),
     },

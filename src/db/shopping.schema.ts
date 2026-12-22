@@ -8,7 +8,11 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { projects } from "./app.schema";
-import { ShoppingOfferMatch, ShoppingStatus } from "@/shared/shopping";
+import {
+  SHOPPING_LOOKUP_STAGES as LOOKUP_STAGES,
+  ShoppingOfferMatch,
+  ShoppingStatus,
+} from "@/shared/shopping";
 
 const STATUSES = [
   ShoppingStatus.Queued,
@@ -118,6 +122,12 @@ export const shoppingLookups = sqliteTable(
     query: text("query").notNull(),
     ourPrice: real("our_price").notNull(),
     taskId: text("task_id"),
+    // Lookups that compare one Google product's sellers move through these
+    // stages; null on lookups that only match search titles.
+    stage: text("stage", { enum: LOOKUP_STAGES }),
+    // The Google product picked for our product, and its sellers task.
+    googleProductTitle: text("google_product_title"),
+    sellersTaskId: text("sellers_task_id"),
     status: text("status", { enum: STATUSES }).notNull(),
     error: text("error"),
     completedAt: text("completed_at"),
@@ -146,7 +156,14 @@ export const shoppingOffers = sqliteTable(
     oldPrice: real("old_price"),
     currency: text("currency"),
     googleProductId: text("google_product_id"),
+    googleDataDocid: text("google_data_docid"),
+    googleGid: text("google_gid"),
     shoppingUrl: text("shopping_url"),
+    // "search" for a search result, "sellers" for a seller of the Google
+    // product picked for our product.
+    source: text("source", { enum: ["search", "sellers"] })
+      .notNull()
+      .default("search"),
     match: text("match", {
       enum: [
         ShoppingOfferMatch.Match,

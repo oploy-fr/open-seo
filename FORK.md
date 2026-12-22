@@ -19,8 +19,14 @@ product prices with the offers Google Shopping lists for the same products.
   checks.
 - One DataForSEO Google Shopping search per product (`merchant/google/products`,
   standard queue, about $0.001 each), collected by the five-minute cron.
-- Offer matching on brand, sizes and title words (`src/shared/shopping.ts`),
-  market median, gap per product, per brand, and the project competitors'
+- Product matching: the search results are grouped into Google products,
+  the title rules drop the ones that are another size, model or variant, and
+  a model (OpenRouter, when configured) picks the one that is our product
+  (`shoppingProductChoice.ts`). The cron then reads that product's sellers
+  (`merchant/google/sellers`, about $0.001 per product), and those sellers
+  are the market price, whatever their own titles say. Checks run before
+  this keep their title matching.
+- Market median, gap per product, per brand, and the project competitors'
   prices.
 - Manual, weekly or monthly checks.
 - `.github/workflows/oploy-docker-image.yml` publishes
@@ -28,7 +34,7 @@ product prices with the offers Google Shopping lists for the same products.
 
 Fork-only files: `src/**/shopping*`, `src/db/**/shopping.schema.ts`,
 `src/server/lib/dataforseo/merchant.ts`, `src/server/lib/prestashop.ts`, the
-shopping migrations (sqlite `0063`, `0064`, pg `0041`, `0042`)
+shopping migrations (sqlite `0063`–`0065`, pg `0041`–`0043`)
 and this file. Shared files touched: the schema barrels, `server.ts` (cron),
 `navigation/items.ts`, the DataForSEO client and pricing, billing credit
 features, `routeTree.gen.ts`.

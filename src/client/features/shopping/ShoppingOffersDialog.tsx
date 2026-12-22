@@ -31,7 +31,11 @@ const MATCH_LABELS = {
   [ShoppingOfferMatch.Other]: { label: "Other product", variant: "outline" },
 } as const;
 
-/** Every Google Shopping listing found for one product, with its match. */
+/**
+ * The Google Shopping offers one product was compared with: the sellers of
+ * the Google product picked for it, or, on older checks, every search
+ * listing with its match.
+ */
 export function ShoppingOffersDialog({
   projectId,
   productId,
@@ -39,6 +43,7 @@ export function ShoppingOffersDialog({
   title,
   query: search,
   ourPrice,
+  googleProductTitle,
   onClose,
 }: {
   projectId: string;
@@ -47,6 +52,7 @@ export function ShoppingOffersDialog({
   title: string;
   query: string;
   ourPrice: number;
+  googleProductTitle: string | null;
   onClose: () => void;
 }) {
   const query = useQuery({
@@ -78,6 +84,11 @@ export function ShoppingOffersDialog({
           <p className="text-xs text-muted-foreground">
             Our price {formatPrice(ourPrice)}
           </p>
+          {googleProductTitle && (
+            <p className="text-xs text-muted-foreground">
+              Sellers of the Google product “{googleProductTitle}”
+            </p>
+          )}
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -120,7 +131,7 @@ export function ShoppingOffersDialog({
           {(offers) =>
             offers.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
-                Google Shopping listed no priced offer for this search.
+                Google Shopping listed no priced offer of this product.
               </p>
             ) : (
               <Table>

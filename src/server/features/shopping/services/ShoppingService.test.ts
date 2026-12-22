@@ -11,6 +11,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { runScheduledShopping } from "./scheduledShopping";
 import { ShoppingService } from "./ShoppingService";
 import { ShoppingStatus } from "@/shared/shopping";
 
@@ -19,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   database: null as LibSQLDatabase | null,
   taskPost: vi.fn(),
   taskResult: vi.fn(),
+  sellersPost: vi.fn(),
+  sellersResult: vi.fn(),
 }));
 
 vi.mock("@/db", async () => {
@@ -50,14 +53,23 @@ vi.mock("cloudflare:workers", () => ({ env: {} }));
 vi.mock("@/server/lib/dataforseo", () => ({
   MAX_TASKS_PER_POST: 100,
   createDataforseoClient: () => ({
-    merchant: { shoppingTaskPost: mocks.taskPost },
+    merchant: {
+      shoppingTaskPost: mocks.taskPost,
+      shoppingSellersTaskPost: mocks.sellersPost,
+    },
   }),
   fetchShoppingProductTaskResult: mocks.taskResult,
+  fetchShoppingSellersTaskResult: mocks.sellersResult,
 }));
 vi.mock("@/server/lib/runtime-env", () => ({
   isHostedServerAuthMode: async () => false,
   getOptionalEnvValue: async (name: string) => process.env[name],
+  getWorkersEnv: async () => ({}),
 }));
+// No OpenRouter key: the title rules pick the Google product.
+vi.mock("@/server/lib/openrouter", () => ({ getOpenRouterAccess: () => null }));
+vi.mock("@/server/lib/chatAgent", () => ({}));
+vi.mock("@/server/billing/researchSpend", () => ({}));
 vi.mock("@/server/billing/subscription", () => ({}));
 
 const project = {
@@ -79,7 +91,13 @@ const foundation = {
   price: 22,
   currency: "EUR",
 };
-const offer = (rank: number, title: string, seller: string, price: number) => ({
+const offer = (
+  rank: number,
+  title: string,
+  seller: string,
+  price: number,
+  googleGid: string | null = null,
+) => ({
   rank,
   title,
   seller,
@@ -88,6 +106,8 @@ const offer = (rank: number, title: string, seller: string, price: number) => ({
   oldPrice: null,
   currency: "EUR",
   googleProductId: null,
+  googleDataDocid: null,
+  googleGid,
   shoppingUrl: null,
 });
 // A multilingual Webservice field.
@@ -98,10 +118,11 @@ if (!client) throw new Error("Database not initialized");
 beforeAll(async () => {
   await client.executeMultiple(`
     PRAGMA foreign_keys = ON;
-    CREATE TABLE projects (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, archived_at TEXT);
+    CREATE TABLE projects (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, domain TEXT, location_code INTEGER NOT NULL, language_code TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT '', archived_at TEXT, ai_research_keywords TEXT, indexnow_key TEXT);
     CREATE TABLE project_competitors (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, domain TEXT NOT NULL, name TEXT, notes TEXT, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
     ${readFileSync("drizzle/sqlite/0063_shopping_prices.sql", "utf8")}
     ${readFileSync("drizzle/sqlite/0064_shopping_categories.sql", "utf8")};
+    ${readFileSync("drizzle/sqlite/0065_shopping_google_sellers.sql", "utf8")};
   `);
 });
 afterAll(() => client.close());
@@ -112,17 +133,21 @@ afterEach(() => {
 beforeEach(async () => {
   await client.executeMultiple(`
     DELETE FROM shopping_products; DELETE FROM shopping_categories; DELETE FROM project_competitors; DELETE FROM projects;
-    INSERT INTO projects VALUES ('project-a', 'org-a', NULL);
+    INSERT INTO projects (id, organization_id, name, domain, location_code, language_code) VALUES ('project-a', 'org-a', 'Créati''Récif', 'creati-recif.com', 2250, 'fr');
     INSERT INTO project_competitors VALUES ('c1', 'project-a', 'recifathome.com', 'Récif at Home', NULL, '2026-10-27', 'user');
   `);
   mocks.taskPost.mockImplementation(
     async (input: { tasks: { tag: string }[] }) =>
       new Map(input.tasks.map((task) => [task.tag, `task-${task.tag}`])),
   );
+  mocks.sellersPost.mockImplementation(
+    async (input: { tasks: { tag: string }[] }) =>
+      new Map(input.tasks.map((task) => [task.tag, `sellers-${task.tag}`])),
+  );
 });
 
 describe("ShoppingService", () => {
-  it("compares our price with matched Google Shopping offers", async () => {
+  it("compares our price with the sellers of the Google product that is ours", async () => {
     await ShoppingService.importProducts(project.id, {
       projectId: project.id,
       products: [{ ...foundation, gtin: null, category: null, url: null }],
@@ -140,10 +165,28 @@ describe("ShoppingService", () => {
     mocks.taskResult.mockResolvedValue({
       status: "completed",
       offers: [
-        offer(1, "Red Sea Foundation A 500 ml", "Récif at Home", 19),
-        offer(2, "Red Sea Foundation A - 500ml", "Masterfisch", 21),
+        offer(1, "Red Sea Foundation A 1L", "Masterfisch", 35, "g-1l"),
+        offer(2, "Red Sea Foundation A 500 ml", "Récif at Home", 19, "g-500"),
+        offer(3, "Red Sea Foundation A 500ml", "Créati'Récif", 22, "g-500"),
+      ],
+    });
+    // Reading the page collects the search; only the cron picks the product.
+    await ShoppingService.getOverview(project);
+    expect(mocks.sellersPost).not.toHaveBeenCalled();
+
+    await runScheduledShopping();
+    expect(mocks.sellersPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tasks: [expect.objectContaining({ googleGid: "g-500" })],
+      }),
+    );
+    // Sellers count whatever their own titles say.
+    mocks.sellersResult.mockResolvedValue({
+      status: "completed",
+      offers: [
+        offer(1, "Foundation A", "Récif at Home", 19),
+        offer(2, "RS Foundation-A Calcium", "Masterfisch", 21),
         offer(3, "Red Sea Foundation A 500ml", "Créati'Récif", 22),
-        offer(4, "Red Sea Foundation A 1L", "Masterfisch", 35),
       ],
     });
 
@@ -154,8 +197,9 @@ describe("ShoppingService", () => {
       id: check.id,
       status: ShoppingStatus.Completed,
     });
-    // Our own listing and the 1 L variant stay out of the market price.
+    // Our own listing and the 1 L product stay out of the market price.
     expect(overview.rows[0]).toMatchObject({
+      googleProductTitle: "Red Sea Foundation A 500 ml",
       confidence: "match",
       market: { offers: 2, median: 20, gapPct: 10, position: "pricier" },
       ourListingPrice: 22,

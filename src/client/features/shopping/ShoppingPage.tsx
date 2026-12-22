@@ -371,6 +371,7 @@ function ShoppingContent({
           title={offersFor.title}
           query={offersFor.query}
           ourPrice={offersFor.ourPrice}
+          googleProductTitle={offersFor.googleProductTitle}
           onClose={() => setOffersFor(null)}
         />
       )}
@@ -382,8 +383,10 @@ function ShoppingContent({
           onConfirm={() => start.mutate(confirm)}
           onClose={() => setConfirm(null)}
         >
-          One Google Shopping search per product ({rows.length} searches, about{" "}
-          {data.checkCostCredits} credits). Results arrive within a few minutes.
+          Each product is searched on Google Shopping, matched to its Google
+          product, and compared with that product&apos;s sellers ({rows.length}{" "}
+          products, about {data.checkCostCredits} credits). Results arrive
+          within an hour.
           {start.error && (
             <QueryError
               error={start.error}

@@ -20,6 +20,18 @@ export enum ShoppingOfferMatch {
   Other = "other",
 }
 
+/**
+ * search: the Google Shopping search is queued. choose: its results are in,
+ * the Google product that is ours is picked next. sellers: that product's
+ * sellers are queued. done: nothing left to collect.
+ */
+export const SHOPPING_LOOKUP_STAGES = [
+  "search",
+  "choose",
+  "sellers",
+  "done",
+] as const;
+
 export const SHOPPING_SCHEDULE_INTERVALS = [
   "manual",
   "weekly",

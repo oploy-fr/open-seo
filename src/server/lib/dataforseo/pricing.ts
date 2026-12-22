@@ -37,7 +37,10 @@ import {
   SERP_ANALYSIS_DEPTH,
 } from "@/server/lib/dataforseo/serp";
 import { fetchLighthouseResult } from "@/server/lib/dataforseo/lighthouse";
-import { postShoppingProductTasks } from "@/server/lib/dataforseo/merchant";
+import {
+  postShoppingProductTasks,
+  postShoppingSellersTasks,
+} from "@/server/lib/dataforseo/merchant";
 import { SHOPPING_TASK_COST_USD } from "@/shared/shopping";
 import {
   fetchLlmAggregatedMetrics,
@@ -294,6 +297,14 @@ export const dataforseoPricing = {
     shoppingTaskPost: priced(
       postShoppingProductTasks,
       (input) => input.tasks.length * SHOPPING_TASK_COST_USD,
+    ),
+    // Sellers bill per block of 10 sellers.
+    shoppingSellersTaskPost: priced(
+      postShoppingSellersTasks,
+      (input) =>
+        input.tasks.length *
+        Math.ceil(input.depth / 10) *
+        SHOPPING_TASK_COST_USD,
     ),
   },
   lighthouse: {
