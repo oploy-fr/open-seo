@@ -6,6 +6,7 @@ import { GscService } from "@/server/features/gsc/services/GscService";
 import { hasGoogleOAuthConfig } from "@/server/features/google/oauth-config";
 import { getGoogleAccessMode } from "@/server/features/google/googleAccess";
 import { getGatewayGoogleConnectUrl } from "@/server/features/google/gatewayGoogle";
+import { getGoogleGrantHealth } from "@/server/features/google/googleGrantHealth";
 import {
   createGoogleAuthorizationUrl,
   GSC_INTEGRATION,
@@ -48,6 +49,15 @@ export const getGscConnection = createServerFn({ method: "POST" })
         GscService.userHasGrant(context.userId),
         hasGoogleOAuthConfig(),
       ]);
+    // Behind the gateway the gateway owns the grant and reports its own state.
+    const grant =
+      connection && (await getGoogleAccessMode()) !== "gateway"
+        ? await getGoogleGrantHealth({
+            userId: connection.connectedByUserId,
+            providerId: GSC_INTEGRATION.providerId,
+            accountId: connection.gscAccountId ?? undefined,
+          })
+        : null;
     return {
       connected: Boolean(connection),
       canManage: hasOrgPermission(context.role, { integration: ["manage"] }),
@@ -56,6 +66,9 @@ export const getGscConnection = createServerFn({ method: "POST" })
       siteUrl: connection?.siteUrl ?? null,
       connectedByEmail: connection?.connectedAccountEmail ?? null,
       connectedAt: connection?.createdAt ?? null,
+      grantExpired: grant?.expired ?? false,
+      grantExpiresAt: grant?.refreshTokenExpiresAt?.toISOString() ?? null,
+      connectedByCurrentUser: connection?.connectedByUserId === context.userId,
     };
   });
 

@@ -88,10 +88,24 @@ const googleTokenResponseSchema = z.object({
   expires_in: z.number().optional(),
   refresh_token: z.string().optional(),
   scope: z.string().optional(),
+  // Only sent when the refresh token itself has a time limit, such as an
+  // OAuth app still in Testing (7 days) or time-based access.
+  refresh_token_expires_in: z.number().optional(),
   id_token: z.string().optional(),
 });
 
 type GoogleTokenResponse = z.infer<typeof googleTokenResponseSchema>;
+
+/** The stored grant can no longer mint access tokens: it was removed, never
+ *  got a refresh token, or Google refused to refresh it. Only a new consent
+ *  fixes it. */
+export class GoogleGrantExpiredError extends Error {}
+
+function refreshTokenExpiry(tokens: GoogleTokenResponse) {
+  return tokens.refresh_token_expires_in
+    ? new Date(Date.now() + tokens.refresh_token_expires_in * 1_000)
+    : null;
+}
 
 /** Same-origin path to return to after consent. A pathname can start with
  *  `//host`, which browsers treat as protocol-relative, so the reduced path is
@@ -150,7 +164,7 @@ async function upsertGrant(input: {
     accessTokenExpiresAt: new Date(
       Date.now() + (input.tokens.expires_in ?? 3600) * 1_000,
     ),
-    refreshTokenExpiresAt: null,
+    refreshTokenExpiresAt: refreshTokenExpiry(input.tokens),
     scope: input.tokens.scope
       ? input.tokens.scope.trim().split(/\s+/).join(",")
       : input.integration.scopes.join(","),
@@ -172,6 +186,7 @@ async function upsertGrant(input: {
         // Google may omit the refresh token on a later consent. Keep the
         // stored token, including when two callbacks finish together.
         refreshToken: sql`coalesce(excluded.refresh_token, ${account.refreshToken})`,
+        refreshTokenExpiresAt: sql`case when excluded.refresh_token is null then ${account.refreshTokenExpiresAt} else excluded.refresh_token_expires_at end`,
         updatedAt: new Date(),
       },
     });
@@ -356,7 +371,11 @@ export async function getGoogleAccessToken(input: {
       ),
     )
     .limit(1);
-  if (!grant) throw new Error(`No ${input.providerId} grant for this user.`);
+  if (!grant) {
+    throw new GoogleGrantExpiredError(
+      `No ${input.providerId} grant for this user.`,
+    );
+  }
   const { encrypt, decrypt } = await tokenCrypto();
   const expiresAt = grant.accessTokenExpiresAt?.getTime();
   const fresh =
@@ -367,7 +386,7 @@ export async function getGoogleAccessToken(input: {
     // without one cannot recover once its access token expires. Failing here
     // lets the GSC/GA4 clients ask for a reconnect instead of sending a dead
     // token to Google.
-    throw new Error(
+    throw new GoogleGrantExpiredError(
       `The ${input.providerId} grant has expired and cannot be refreshed.`,
     );
   }
@@ -385,7 +404,9 @@ export async function getGoogleAccessToken(input: {
     grant_type: "refresh_token",
   });
   if (!tokens) {
-    throw new Error(`Google refused to refresh the ${input.providerId} grant.`);
+    throw new GoogleGrantExpiredError(
+      `Google refused to refresh the ${input.providerId} grant.`,
+    );
   }
   await db
     .update(account)
@@ -396,7 +417,10 @@ export async function getGoogleAccessToken(input: {
       ),
       // Google rarely rotates refresh tokens; keep a new one when it does.
       ...(tokens.refresh_token
-        ? { refreshToken: await encrypt(tokens.refresh_token) }
+        ? {
+            refreshToken: await encrypt(tokens.refresh_token),
+            refreshTokenExpiresAt: refreshTokenExpiry(tokens),
+          }
         : {}),
       updatedAt: new Date(),
     })

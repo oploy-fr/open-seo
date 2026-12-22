@@ -33,6 +33,12 @@ export type GoogleConnection = {
   connectedByEmail: string | null;
   property: string | null;
   propertyDetail: string | null;
+  /** The project's Google grant can no longer be refreshed. */
+  grantExpired: boolean;
+  /** When Google will stop refreshing the grant, if it set a limit. */
+  grantExpiresAt: string | null;
+  /** Only the person whose grant the project uses can renew it. */
+  connectedByCurrentUser: boolean;
 };
 
 type PickerOptions = {
