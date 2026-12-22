@@ -9,7 +9,7 @@ import {
   lte,
 } from "drizzle-orm";
 import { db } from "@/db";
-import { DB_BATCH_SIZE, runBatch } from "@/db/runBatch";
+import { runBatch } from "@/db/runBatch";
 import {
   projectCompetitors,
   projects,
@@ -20,7 +20,7 @@ import {
   shoppingSettings,
 } from "@/db/schema";
 import { ShoppingStatus } from "@/shared/shopping";
-import { chunks } from "./chunks";
+import { chunks, IDS_PER_STATEMENT } from "./chunks";
 import { ShoppingLookupRepository } from "./ShoppingLookupRepository";
 
 export type ShoppingProductRow = typeof shoppingProducts.$inferSelect;
@@ -71,7 +71,7 @@ async function saveProducts(
           .where(eq(shoppingProducts.id, id)),
       ),
     );
-  for (const ids of chunks(archiveIds, DB_BATCH_SIZE))
+  for (const ids of chunks(archiveIds, IDS_PER_STATEMENT))
     await db
       .update(shoppingProducts)
       .set({ archivedAt: now, updatedAt: now })
