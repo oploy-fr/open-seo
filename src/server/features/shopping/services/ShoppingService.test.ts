@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Client, InValue } from "@libsql/client";
+import type * as Ai from "ai";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import {
   afterAll,
@@ -11,6 +12,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { z } from "zod";
 import { runScheduledShopping } from "./scheduledShopping";
 import { ShoppingService } from "./ShoppingService";
 import { ShoppingStatus } from "@/shared/shopping";
@@ -22,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   taskResult: vi.fn(),
   sellersPost: vi.fn(),
   sellersResult: vi.fn(),
+  openRouter: null as object | null,
+  generateText: vi.fn(),
 }));
 
 vi.mock("@/db", async () => {
@@ -66,8 +70,16 @@ vi.mock("@/server/lib/runtime-env", () => ({
   getOptionalEnvValue: async (name: string) => process.env[name],
   getWorkersEnv: async () => ({}),
 }));
-// No OpenRouter key: the title rules pick the Google product.
-vi.mock("@/server/lib/openrouter", () => ({ getOpenRouterAccess: () => null }));
+// No OpenRouter key unless a test sets one: the title rules pick the
+// Google product.
+vi.mock("@/server/lib/openrouter", () => ({
+  getOpenRouterAccess: () => mocks.openRouter,
+  buildChatAgentModel: () => null,
+}));
+vi.mock("ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof Ai>()),
+  generateText: mocks.generateText,
+}));
 vi.mock("@/server/lib/chatAgent", () => ({}));
 vi.mock("@/server/billing/researchSpend", () => ({}));
 vi.mock("@/server/billing/subscription", () => ({}));
@@ -127,6 +139,7 @@ beforeAll(async () => {
 });
 afterAll(() => client.close());
 afterEach(() => {
+  mocks.openRouter = null;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -215,6 +228,69 @@ describe("ShoppingService", () => {
     expect(overview.brands).toEqual([
       expect.objectContaining({ key: "Red Sea", compared: 1, aligned: 1 }),
     ]);
+  });
+
+  it("leaves out the sellers of a Google product that stands for several of our sizes", async () => {
+    const base = { gtin: null, category: null, url: null };
+    await ShoppingService.importProducts(project.id, {
+      projectId: project.id,
+      products: [
+        {
+          ...foundation,
+          ...base,
+          sku: "10",
+          title: "Pro Bio S 10ml",
+          price: 7.9,
+        },
+        {
+          ...foundation,
+          ...base,
+          sku: "50",
+          title: "Pro Bio S 50ml",
+          price: 20.9,
+        },
+      ],
+      archiveMissing: true,
+    });
+    await ShoppingService.startCheck(project, customer);
+    // Google lists both sizes as one product.
+    mocks.taskResult.mockResolvedValue({
+      status: "completed",
+      offers: [
+        offer(1, "Red Sea Pro Bio S", "Récif at Home", 7.9, "g-bio"),
+        offer(2, "Red Sea Pro Bio S 50ml", "Masterfisch", 19.5, "g-bio"),
+        offer(3, "Red Sea Pro Bio S 10ml", "Aquaplante", 7.5, "g-bio"),
+      ],
+    });
+    await ShoppingService.getOverview(project);
+    mocks.openRouter = {};
+    mocks.generateText.mockImplementation(
+      async ({ prompt }: { prompt: string }) => ({
+        output: {
+          choices: z
+            .array(z.object({ key: z.string() }))
+            .parse(JSON.parse(prompt))
+            .map(({ key }) => ({ key, picks: [1] })),
+        },
+      }),
+    );
+    await runScheduledShopping();
+    // Its sellers name no size.
+    mocks.sellersResult.mockResolvedValue({
+      status: "completed",
+      offers: [
+        offer(1, "Récif at Home", "Récif at Home", 7.9),
+        offer(2, "Aquaplante", "Aquaplante", 7.5),
+        offer(3, "Masterfisch", "Masterfisch", 19.5),
+      ],
+    });
+
+    const { rows } = await ShoppingService.getOverview(project);
+
+    // Only the shop listings that name each size count.
+    const bySku = Object.fromEntries(rows.map((row) => [row.sku, row]));
+    expect(bySku["50"]).toMatchObject({ market: { offers: 1, median: 19.5 } });
+    expect(bySku["10"]).toMatchObject({ market: { offers: 1, median: 7.5 } });
   });
 
   it("updates known products and stops tracking the ones a new import drops", async () => {

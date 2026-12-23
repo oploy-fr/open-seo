@@ -1,5 +1,5 @@
 import { generateText, Output } from "ai";
-import { sortBy } from "remeda";
+import { groupBy, sortBy } from "remeda";
 import { z } from "zod";
 import { billResearchSpend } from "@/server/billing/researchSpend";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
@@ -206,4 +206,31 @@ export async function chooseGoogleProducts(
     );
   }
   return chosen;
+}
+
+// Variants within 10 % of each other's price count as one price.
+const SAME_PRICE_RATIO = 1.1;
+
+/**
+ * The lookups whose Google product another of our products at another
+ * price also picked. Google often lists several of our variants (sizes,
+ * wattages, models) as one product, so its sellers cannot tell them apart;
+ * variants at one price (colours) still compare with them.
+ */
+export function lookupsSharingGoogleProduct(
+  lookups: {
+    id: string;
+    googleProductTitle: string | null;
+    ourPrice: number;
+  }[],
+) {
+  const shared = new Set<string>();
+  for (const group of Object.values(
+    groupBy(lookups, (lookup) => lookup.googleProductTitle ?? undefined),
+  )) {
+    const prices = group.map((lookup) => lookup.ourPrice);
+    if (Math.max(...prices) > Math.min(...prices) * SAME_PRICE_RATIO)
+      for (const lookup of group) shared.add(lookup.id);
+  }
+  return shared;
 }

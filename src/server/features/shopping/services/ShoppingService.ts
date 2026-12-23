@@ -38,6 +38,7 @@ import {
   listTrackedProducts,
   syncCatalog,
 } from "./shoppingCatalog";
+import { lookupsSharingGoogleProduct } from "./shoppingProductChoice";
 
 type ProjectLike = {
   id: string;
@@ -138,9 +139,11 @@ const UNSIZED_PRICE_RANGE = [0.5, 2] as const;
 /**
  * The offers a lookup's comparison uses. A lookup that picked Google
  * products compares their search offers and sellers, one price per shop,
- * without offers of another size. An older one only matched search titles:
- * its offers are matched again with the current rules, so better rules
- * apply without buying the searches again.
+ * without offers of another size. When the Google product also stands for
+ * another of our variants (`shared`), its sellers drop out and only the
+ * picked shop listings whose own title names our variant count. An older
+ * lookup only matched search titles: its offers are matched again with the
+ * current rules, so better rules apply without buying the searches again.
  */
 function comparableOffers<
   T extends {
@@ -155,6 +158,7 @@ function comparableOffers<
   product: { title: string; brand: string | null },
   lookup: { stage: string | null; ourPrice: number },
   offers: T[],
+  shared = false,
 ) {
   if (lookup.stage) {
     const [low, high] = UNSIZED_PRICE_RANGE;
@@ -164,16 +168,17 @@ function comparableOffers<
       const ratio = offer.price / lookup.ourPrice;
       return ratio >= low && ratio <= high;
     };
+    const counts = (offer: T) =>
+      shared
+        ? offer.source === "search" &&
+          offer.match === ShoppingOfferMatch.Match &&
+          matchShoppingOffer(product, offer.title).match ===
+            ShoppingOfferMatch.Match
+        : (offer.source === "sellers" ||
+            offer.match === ShoppingOfferMatch.Match) &&
+          sameSize(offer);
     return uniqueBy(
-      sortBy(
-        offers.filter(
-          (offer) =>
-            (offer.source === "sellers" ||
-              offer.match === ShoppingOfferMatch.Match) &&
-            sameSize(offer),
-        ),
-        (offer) => offer.price,
-      ),
+      sortBy(offers.filter(counts), (offer) => offer.price),
       (offer) => (offer.seller ?? offer.domain ?? "").toLowerCase(),
     );
   }
@@ -252,11 +257,17 @@ async function buildComparison(
     lookups.map((lookup) => [lookup.productId, lookup]),
   );
   const offersByLookup = groupByProp(offers, "lookupId");
+  const shared = lookupsSharingGoogleProduct(lookups);
 
   const rows = products.map((product: ShoppingProductRow) => {
     const lookup = lookupByProduct.get(product.id);
     const productOffers = lookup
-      ? comparableOffers(product, lookup, offersByLookup[lookup.id] ?? [])
+      ? comparableOffers(
+          product,
+          lookup,
+          offersByLookup[lookup.id] ?? [],
+          shared.has(lookup.id),
+        )
       : [];
     const isOwn = (offer: (typeof productOffers)[number]) =>
       own ? isSameSeller(offer, own) : false;
@@ -384,10 +395,15 @@ async function getOffers(projectId: string, lookupId: string) {
   const lookup = await repo.getLookupInProject(projectId, lookupId);
   if (!lookup)
     throw new AppError("NOT_FOUND", "These results are no longer available.");
+  const [offers, lookups] = await Promise.all([
+    repo.getOffers([lookupId]),
+    repo.getLookups(lookup.checkId),
+  ]);
   return comparableOffers(
     lookup.product,
     lookup,
-    await repo.getOffers([lookupId]),
+    offers,
+    lookupsSharingGoogleProduct(lookups).has(lookupId),
   );
 }
 
