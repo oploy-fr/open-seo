@@ -28,6 +28,7 @@ async function getLookupInProject(projectId: string, lookupId: string) {
           id: shoppingLookups.id,
           checkId: shoppingLookups.checkId,
           stage: shoppingLookups.stage,
+          ourPrice: shoppingLookups.ourPrice,
           product: shoppingProducts,
         })
         .from(shoppingLookups)

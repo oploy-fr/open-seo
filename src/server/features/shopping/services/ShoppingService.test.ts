@@ -12,6 +12,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { z } from "zod";
 import { runScheduledShopping } from "./scheduledShopping";
 import { ShoppingService } from "./ShoppingService";
 import { ShoppingStatus } from "@/shared/shopping";
@@ -202,6 +203,8 @@ describe("ShoppingService", () => {
         offer(1, "Foundation A", "Récif at Home", 19),
         offer(2, "RS Foundation-A Calcium", "Masterfisch", 21),
         offer(4, "Red Sea Foundation A 1 L", "Aquaplante", 35),
+        // No size stated, and priced like another size.
+        offer(5, "Aquadistri", "Aquadistri", 9),
         offer(3, "Red Sea Foundation A 500ml", "Créati'Récif", 22),
       ],
     });
@@ -261,14 +264,16 @@ describe("ShoppingService", () => {
     });
     await ShoppingService.getOverview(project);
     mocks.openRouter = {};
-    mocks.generateText.mockImplementation(async ({ prompt }) => ({
-      output: {
-        choices: (JSON.parse(prompt) as { key: string }[]).map(({ key }) => ({
-          key,
-          picks: [1],
-        })),
-      },
-    }));
+    mocks.generateText.mockImplementation(
+      async ({ prompt }: { prompt: string }) => ({
+        output: {
+          choices: z
+            .array(z.object({ key: z.string() }))
+            .parse(JSON.parse(prompt))
+            .map(({ key }) => ({ key, picks: [1] })),
+        },
+      }),
+    );
     await runScheduledShopping();
     // Its sellers name no size.
     mocks.sellersResult.mockResolvedValue({
