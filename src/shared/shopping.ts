@@ -238,20 +238,27 @@ export function titleHasBrand(title: string, brand: string) {
 }
 
 /**
- * Whether an offer states another size than ours in the same unit (a
- * 500 ml bottle for our 2 L). Sellers of one Google product sometimes list
- * its other sizes.
+ * How an offer's title compares with our size: "same" when it states all
+ * our sizes, "other" when it states another size in the same unit (a 500 ml
+ * bottle for our 2 L), "unknown" otherwise (no size stated, or we state
+ * none).
  */
-export function sizeConflicts(ourTitle: string, offerTitle: string) {
+export function compareSizes(
+  ourTitle: string,
+  offerTitle: string,
+): "same" | "other" | "unknown" {
   const ours = extractQuantities(normalizeText(ourTitle));
   const theirs = extractQuantities(normalizeText(offerTitle));
-  return [...ours].some(
+  if (!ours.size) return "unknown";
+  if ([...ours].every((quantity) => theirs.has(quantity))) return "same";
+  const conflict = [...ours].some(
     (quantity) =>
       !theirs.has(quantity) &&
       [...theirs].some((value) =>
         value.startsWith(`${quantity.split(":")[0]}:`),
       ),
   );
+  return conflict ? "other" : "unknown";
 }
 
 export function matchShoppingOffer(
