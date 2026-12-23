@@ -190,6 +190,8 @@ describe("ShoppingService", () => {
         offer(1, "Foundation A", "Récif at Home", 19),
         offer(2, "RS Foundation-A Calcium", "Masterfisch", 21),
         offer(4, "Red Sea Foundation A 1 L", "Aquaplante", 35),
+        // No size stated, and priced like another size.
+        offer(5, "Aquadistri", "Aquadistri", 9),
         offer(3, "Red Sea Foundation A 500ml", "Créati'Récif", 22),
       ],
     });

@@ -16,7 +16,7 @@ import {
   SHOPPING_TASK_COST_USD,
   ShoppingOfferMatch,
   shoppingPriceStats,
-  sizeConflicts,
+  compareSizes,
   ShoppingStatus,
   type ShoppingPosition,
   type ShoppingScheduleInterval,
@@ -129,12 +129,18 @@ async function startCheck(
   return (await repo.getCheck(project.id, check.id)) ?? check;
 }
 
+// Google groups several sizes under one Google product, and its sellers'
+// titles are often only the shop's name. An offer that does not state our
+// size counts only within this price range of ours: sizes of one product
+// are rarely closer, real price gaps rarely wider.
+const UNSIZED_PRICE_RANGE = [0.5, 2] as const;
+
 /**
  * The offers a lookup's comparison uses. A lookup that picked Google
  * products compares their search offers and sellers, one price per shop,
- * except offers that state another size. An older one only matched search
- * titles: its offers are matched again with the current rules, so better
- * rules apply without buying the searches again.
+ * without offers of another size. An older one only matched search titles:
+ * its offers are matched again with the current rules, so better rules
+ * apply without buying the searches again.
  */
 function comparableOffers<
   T extends {
@@ -147,22 +153,30 @@ function comparableOffers<
   },
 >(
   product: { title: string; brand: string | null },
-  lookup: { stage: string | null },
+  lookup: { stage: string | null; ourPrice: number },
   offers: T[],
 ) {
-  if (lookup.stage)
+  if (lookup.stage) {
+    const [low, high] = UNSIZED_PRICE_RANGE;
+    const sameSize = (offer: T) => {
+      const size = compareSizes(product.title, offer.title);
+      if (size !== "unknown") return size === "same";
+      const ratio = offer.price / lookup.ourPrice;
+      return ratio >= low && ratio <= high;
+    };
     return uniqueBy(
       sortBy(
         offers.filter(
           (offer) =>
             (offer.source === "sellers" ||
               offer.match === ShoppingOfferMatch.Match) &&
-            !sizeConflicts(product.title, offer.title),
+            sameSize(offer),
         ),
         (offer) => offer.price,
       ),
       (offer) => (offer.seller ?? offer.domain ?? "").toLowerCase(),
     );
+  }
   return offers.map((offer) => {
     const { match, score } = matchShoppingOffer(product, offer.title);
     return { ...offer, match, matchScore: score };
