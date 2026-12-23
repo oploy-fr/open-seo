@@ -141,7 +141,7 @@ const UNSIZED_PRICE_RANGE = [0.5, 2] as const;
  * products compares their search offers and sellers, one price per shop,
  * without offers of another size. When the Google product also stands for
  * another of our variants (`shared`), its sellers drop out and only the
- * picked shop listings whose own title names our variant count. An older
+ * picked shop listings whose own title states our size count. An older
  * lookup only matched search titles: its offers are matched again with the
  * current rules, so better rules apply without buying the searches again.
  */
@@ -172,8 +172,7 @@ function comparableOffers<
       shared
         ? offer.source === "search" &&
           offer.match === ShoppingOfferMatch.Match &&
-          matchShoppingOffer(product, offer.title).match ===
-            ShoppingOfferMatch.Match
+          compareSizes(product.title, offer.title) === "same"
         : (offer.source === "sellers" ||
             offer.match === ShoppingOfferMatch.Match) &&
           sameSize(offer);
