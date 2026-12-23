@@ -1,4 +1,4 @@
-import { groupBy, groupByProp, sortBy } from "remeda";
+import { groupBy, groupByProp, sortBy, uniqueBy } from "remeda";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import {
   getOrCreateOrganizationCustomer,
@@ -130,22 +130,38 @@ async function startCheck(
 }
 
 /**
- * The offers a lookup's comparison uses. A lookup that picked a Google
- * product compares that product's sellers, except those that state another
- * size. An older one only matched
- * search titles: its offers are matched again with the current rules, so
- * better rules apply without buying the searches again.
+ * The offers a lookup's comparison uses. A lookup that picked Google
+ * products compares their search offers and sellers, one price per shop,
+ * except offers that state another size. An older one only matched search
+ * titles: its offers are matched again with the current rules, so better
+ * rules apply without buying the searches again.
  */
-function comparableOffers<T extends { title: string; source: string }>(
+function comparableOffers<
+  T extends {
+    title: string;
+    source: string;
+    match: ShoppingOfferMatch;
+    price: number;
+    seller: string | null;
+    domain: string | null;
+  },
+>(
   product: { title: string; brand: string | null },
   lookup: { stage: string | null },
   offers: T[],
 ) {
   if (lookup.stage)
-    return offers.filter(
-      (offer) =>
-        offer.source === "sellers" &&
-        !sizeConflicts(product.title, offer.title),
+    return uniqueBy(
+      sortBy(
+        offers.filter(
+          (offer) =>
+            (offer.source === "sellers" ||
+              offer.match === ShoppingOfferMatch.Match) &&
+            !sizeConflicts(product.title, offer.title),
+        ),
+        (offer) => offer.price,
+      ),
+      (offer) => (offer.seller ?? offer.domain ?? "").toLowerCase(),
     );
   return offers.map((offer) => {
     const { match, score } = matchShoppingOffer(product, offer.title);
