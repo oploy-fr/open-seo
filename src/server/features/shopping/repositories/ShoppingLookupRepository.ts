@@ -26,6 +26,7 @@ async function getLookupInProject(projectId: string, lookupId: string) {
       await db
         .select({
           id: shoppingLookups.id,
+          checkId: shoppingLookups.checkId,
           stage: shoppingLookups.stage,
           product: shoppingProducts,
         })
