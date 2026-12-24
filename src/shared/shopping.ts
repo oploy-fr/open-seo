@@ -383,3 +383,34 @@ export function shoppingPriceStats(ourPrice: number, prices: number[]) {
     cheaperOffers: kept.filter((price) => price < ourPrice).length,
   };
 }
+
+/**
+ * Links each listing to a page that opens. Google's own product links from
+ * a search ("ibp=oshop") now show "details not available", so a listing
+ * links to its shop's page when that shop is among the Google product's
+ * sellers, and to a Google Shopping search for its title otherwise.
+ */
+export function withListingUrls<
+  T extends {
+    title: string;
+    seller: string | null;
+    source: string;
+    shoppingUrl: string | null;
+  },
+>(listings: T[], offers: T[]) {
+  const shopPages = new Map(
+    offers
+      .filter((offer) => offer.source === "sellers" && offer.shoppingUrl)
+      .map((offer) => [offer.seller?.toLowerCase(), offer.shoppingUrl]),
+  );
+  return listings.map((listing) => {
+    if (!listing.shoppingUrl?.includes("ibp=oshop")) return listing;
+    const query = [listing.title, listing.seller].filter(Boolean).join(" ");
+    return {
+      ...listing,
+      shoppingUrl:
+        shopPages.get(listing.seller?.toLowerCase()) ??
+        `${new URL(listing.shoppingUrl).origin}/search?udm=28&q=${encodeURIComponent(query)}`,
+    };
+  });
+}
