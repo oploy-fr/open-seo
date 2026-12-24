@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  withListingUrls,
   isSameSeller,
   matchShoppingOffer,
   ShoppingOfferMatch,
@@ -127,5 +128,32 @@ describe("parseShoppingProducts", () => {
       skipped: 2,
       missingColumns: [],
     });
+  });
+});
+
+const listing = (seller: string, source = "search") => ({
+  title: "Pro Bio S 50ml",
+  seller,
+  source,
+  shoppingUrl:
+    source === "sellers"
+      ? `https://${seller}.fr/pro-bio-s`
+      : "https://google.fr/search?ibp=oshop&q=Pro+Bio+S&prds=gpcid:1",
+});
+
+describe("withListingUrls", () => {
+  it("links a Google listing to its shop's page, else to a Shopping search", () => {
+    const offers = [
+      listing("Reefshop"),
+      listing("Aquastore"),
+      listing("Reefshop", "sellers"),
+    ];
+    expect(
+      withListingUrls(offers, offers).map((offer) => offer.shoppingUrl),
+    ).toEqual([
+      "https://Reefshop.fr/pro-bio-s",
+      "https://google.fr/search?udm=28&q=Pro%20Bio%20S%2050ml%20Aquastore",
+      "https://Reefshop.fr/pro-bio-s",
+    ]);
   });
 });

@@ -32,22 +32,6 @@ const MATCH_LABELS = {
 } as const;
 
 /**
- * Where a listing opens. A seller's link is its own product page; a search
- * result's Google Shopping link only works inside the Google session that
- * produced it, so it opens a Google Shopping search for the listing.
- */
-function offerLink(offer: {
-  source: string;
-  title: string;
-  seller: string | null;
-  shoppingUrl: string | null;
-}) {
-  if (offer.source === "sellers") return offer.shoppingUrl ?? undefined;
-  const query = [offer.title, offer.seller].filter(Boolean).join(" ");
-  return `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(query)}`;
-}
-
-/**
  * The Google Shopping offers one product was compared with: the sellers of
  * the Google product picked for it, or, on older checks, every search
  * listing with its match.
@@ -163,9 +147,9 @@ export function ShoppingOffersDialog({
                   {offers.map((offer) => (
                     <TableRow key={offer.id}>
                       <TableCell className="max-w-80 whitespace-normal">
-                        {offerLink(offer) ? (
+                        {offer.shoppingUrl ? (
                           <a
-                            href={offerLink(offer)}
+                            href={offer.shoppingUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="hover:underline"

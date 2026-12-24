@@ -10,6 +10,7 @@ import { AppError } from "@/server/lib/errors";
 import {
   isSameSeller,
   isShoppingCheckActive,
+  withListingUrls,
   matchShoppingOffer,
   median,
   nextShoppingCheckAt,
@@ -398,11 +399,14 @@ async function getOffers(projectId: string, lookupId: string) {
     repo.getOffers([lookupId]),
     repo.getLookups(lookup.checkId),
   ]);
-  return comparableOffers(
-    lookup.product,
-    lookup,
+  return withListingUrls(
+    comparableOffers(
+      lookup.product,
+      lookup,
+      offers,
+      lookupsSharingGoogleProduct(lookups).has(lookupId),
+    ),
     offers,
-    lookupsSharingGoogleProduct(lookups).has(lookupId),
   );
 }
 
