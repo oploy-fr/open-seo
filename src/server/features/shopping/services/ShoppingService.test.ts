@@ -287,10 +287,11 @@ describe("ShoppingService", () => {
 
     const { rows } = await ShoppingService.getOverview(project);
 
-    // Only the shop listings that name each size count.
+    // Only shop listings of each size count: those naming it, and the
+    // unsized one priced like the 10 ml.
     const bySku = Object.fromEntries(rows.map((row) => [row.sku, row]));
     expect(bySku["50"]).toMatchObject({ market: { offers: 1, median: 19.5 } });
-    expect(bySku["10"]).toMatchObject({ market: { offers: 1, median: 7.5 } });
+    expect(bySku["10"]).toMatchObject({ market: { offers: 2, median: 7.7 } });
   });
 
   it("updates known products and stops tracking the ones a new import drops", async () => {
